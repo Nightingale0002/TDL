@@ -7,127 +7,154 @@
     <link rel="stylesheet" href="styles.css">
   </head>
   <body>
-    <div class="container">
+    <div class="container" id="app">
       <div class="card">
         <h1>To Do App</h1>
 
-        <form class="todo-form" id="todoForm">
-          <input id="todoInput" type="text" placeholder="Nieuwe taak..." maxlength="120" required>
-          <button class="add-btn" type="submit">Toevoegen</button>
+        <form class="todo-form" @submit.prevent="addTodo">
+          <label class="sr-only" for="todoInput">Nieuwe taak</label>
+          <input id="todoInput" v-model="newTodo" type="text" placeholder="Nieuwe taak..." maxlength="120" required :disabled="isSaving">
+          <button class="add-btn" type="submit" :disabled="isSaving">
+            {{ isSaving ? 'Opslaan...' : 'Toevoegen' }}
+          </button>
         </form>
 
-        <ul class="todo-list" id="todoList"></ul>
-        <div class="status" id="statusText">0 taken</div>
+        <p v-if="errorMessage" class="feedback error" role="alert">{{ errorMessage }}</p>
+        <p v-if="successMessage" class="feedback success" role="status">{{ successMessage }}</p>
+        <p v-if="isLoading" class="empty-state">Taken worden geladen...</p>
+        <ul v-else class="todo-list">
+          <li v-if="todos.length === 0" class="empty-state">Nog geen taken toegevoegd.</li>
+          <li v-for="todo in todos" :key="todo.id" class="todo-item" :class="{ done: todo.status === 'DONE' }">
+            <input
+              :id="`todo-${todo.id}`"
+              type="checkbox"
+              :checked="todo.status === 'DONE'"
+              :disabled="todo.status === 'DONE' || busyId === todo.id"
+              :aria-label="`Taak voltooien: ${todo.item}`"
+              @change="completeTodo(todo)"
+            >
+            <label class="todo-text" :for="`todo-${todo.id}`">{{ todo.item }}</label>
+            <span class="todo-status">{{ todo.status === 'DONE' ? 'Klaar' : 'Open' }}</span>
+            <button class="delete-btn" type="button" :disabled="busyId === todo.id" @click="removeTodo(todo.id)">
+              {{ busyId === todo.id ? 'Bezig...' : 'Verwijderen' }}
+            </button>
+          </li>
+        </ul>
+        <div class="status">{{ todos.length }} {{ todos.length === 1 ? 'taak' : 'taken' }} • {{ completedCount }} afgerond</div>
       </div>
     </div>
 
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
     <script>
-      const STORAGE_KEY = 'todo-items-v1';
-      const form = document.getElementById('todoForm');
-      const input = document.getElementById('todoInput');
-      const list = document.getElementById('todoList');
-      const statusText = document.getElementById('statusText');
+      const { createApp } = Vue;
 
-      function loadTodos() {
-        try {
-          const saved = localStorage.getItem(STORAGE_KEY);
-          return saved ? JSON.parse(saved) : [];
-        } catch {
-          return [];
-        }
-      }
-
-      function saveTodos(todos) {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(todos));
-      }
-
-      function renderTodos() {
-        const todos = loadTodos();
-        list.innerHTML = '';
-
-        if (todos.length === 0) {
-          const empty = document.createElement('li');
-          empty.className = 'empty-state';
-          empty.textContent = 'Nog geen taken toegevoegd.';
-          list.appendChild(empty);
-        } else {
-          todos.forEach((todo) => {
-            const item = document.createElement('li');
-            item.className = `todo-item ${todo.done ? 'done' : ''}`;
-
-            const checkbox = document.createElement('input');
-            checkbox.type = 'checkbox';
-            checkbox.checked = todo.done;
-            checkbox.setAttribute('aria-label', `Taak voltooien: ${todo.text}`);
-            checkbox.addEventListener('change', () => {
-              toggleTodo(todo.id);
-            });
-
-            const text = document.createElement('span');
-            text.className = 'todo-text';
-            text.textContent = todo.text;
-
-            const deleteBtn = document.createElement('button');
-            deleteBtn.type = 'button';
-            deleteBtn.className = 'delete-btn';
-            deleteBtn.textContent = 'Verwijderen';
-            deleteBtn.addEventListener('click', () => {
-              deleteTodo(todo.id);
-            });
-
-            item.appendChild(checkbox);
-            item.appendChild(text);
-            item.appendChild(deleteBtn);
-            list.appendChild(item);
-          });
-        }
-
-        const completedCount = todos.filter((todo) => todo.done).length;
-        statusText.textContent = `${todos.length} taken • ${completedCount} afgerond`;
-      }
-
-      function addTodo(text) {
-        const trimmed = text.trim();
-        if (!trimmed) return;
-
-        const todos = loadTodos();
-        todos.push({
-          id: Date.now() + Math.random(),
-          text: trimmed,
-          done: false
-        });
-
-        saveTodos(todos);
-        renderTodos();
-      }
-
-      function toggleTodo(id) {
-        const todos = loadTodos();
-        const updated = todos.map((todo) => {
-          if (todo.id === id) {
-            return { ...todo, done: !todo.done };
+      createApp({
+        data() {
+          return {
+            todos: [],
+            newTodo: '',
+            isLoading: true,
+            isSaving: false,
+            busyId: null,
+            errorMessage: '',
+            successMessage: ''
+          };
+        },
+        computed: {
+          completedCount() {
+            return this.todos.filter((todo) => todo.status === 'DONE').length;
           }
-          return todo;
-        });
+        },
+        methods: {
+          async request(command, params = {}) {
+            const query = new URLSearchParams({ cmd: command, ...params });
+            const response = await fetch(`index.php?${query}`);
+            const responseText = await response.text();
+            let payload;
 
-        saveTodos(updated);
-        renderTodos();
-      }
+            try {
+              payload = JSON.parse(responseText);
+            } catch {
+              if (window.location.protocol === 'file:') {
+                throw new Error('Start deze app via Apache/PHP (bijvoorbeeld http://localhost/TDL/index.html), niet via een file://-URL.');
+              }
 
-      function deleteTodo(id) {
-        const todos = loadTodos().filter((todo) => todo.id !== id);
-        saveTodos(todos);
-        renderTodos();
-      }
+              throw new Error('De API gaf geen geldige JSON-response terug. Controleer of Apache/PHP actief is.');
+            }
 
-      form.addEventListener('submit', (event) => {
-        event.preventDefault();
-        addTodo(input.value);
-        input.value = '';
-        input.focus();
-      });
+            if (!response.ok || !payload.success) {
+              throw new Error(payload.message || 'De aanvraag is mislukt.');
+            }
 
-      renderTodos();
+            return payload;
+          },
+          async loadTodos() {
+            this.isLoading = true;
+            this.errorMessage = '';
+
+            try {
+              const payload = await this.request('all');
+              this.todos = payload.data;
+            } catch (error) {
+              this.errorMessage = error.message;
+            } finally {
+              this.isLoading = false;
+            }
+          },
+          async addTodo() {
+            const item = this.newTodo.trim();
+            if (!item || this.isSaving) return;
+
+            this.isSaving = true;
+            this.errorMessage = '';
+            this.successMessage = '';
+
+            try {
+              const payload = await this.request('add', { item });
+              this.todos.unshift(payload.data);
+              this.newTodo = '';
+              this.successMessage = 'Taak toegevoegd.';
+            } catch (error) {
+              this.errorMessage = error.message;
+            } finally {
+              this.isSaving = false;
+            }
+          },
+          async completeTodo(todo) {
+            this.busyId = todo.id;
+            this.errorMessage = '';
+            this.successMessage = '';
+
+            try {
+              await this.request('done', { id: todo.id });
+              todo.status = 'DONE';
+              this.successMessage = 'Taak afgerond.';
+            } catch (error) {
+              this.errorMessage = error.message;
+            } finally {
+              this.busyId = null;
+            }
+          },
+          async removeTodo(id) {
+            this.busyId = id;
+            this.errorMessage = '';
+            this.successMessage = '';
+
+            try {
+              await this.request('remove', { id });
+              this.todos = this.todos.filter((todo) => todo.id !== id);
+              this.successMessage = 'Taak verwijderd.';
+            } catch (error) {
+              this.errorMessage = error.message;
+            } finally {
+              this.busyId = null;
+            }
+          }
+        },
+        mounted() {
+          this.loadTodos();
+        }
+      }).mount('#app');
     </script>
   </body>
 </html>
