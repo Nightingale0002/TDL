@@ -1,0 +1,24 @@
+
+# Local-only development data
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.gguf
+*.safetensors
+*.pt
+*.pth
+*.[gG][bB][aA]
+*.[sS][aA][vV]*
+*.srm
+*.ss[0-9]*
+*.state
+*.sqlite*
+*.db
+*.identity
+*.username
+**/private-backup/
+**/secrets/
+__pycache__/
+config.php
